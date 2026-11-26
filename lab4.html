@@ -609,14 +609,13 @@ python3 player.py --server 127.0.0.1 --players 2</code></pre>
         <li>
           <p>
             A column interrupt in Mission 1 cannot tell which key changed, and a second key in an
-            already-low column produces no edge, so the driver must still scan. Now suppose the keypad
-            is wired differently: R1 and C1 are tied to ground, each of R2&ndash;R4 and C2&ndash;C4 is a GPIO
-            input with a pull-up and its own interrupt, and keys <strong>2, 3, A, 4, 7, and *</strong> are
-            the six controls.
+            already-low column produces no edge, so the driver must still scan. Can you rewire the same
+            4&times;4 keypad, using only GPIO lines, ground, and resistors, so that each of six game controls
+            has its own interrupt and the driver never needs to scan? You may choose which six keys to use.
           </p>
           <ul>
-            <li>Explain why each of these six keys now has its own interrupt, and why no combination of them can ghost. Which unused keys must never be pressed, and why?</li>
-            <li>Design a driver for this wiring that uses only interrupts and a debounce timer, with no polling. Describe what the IRQ handler and the timer callback each do, and in which context each runs.</li>
+            <li>Draw your wiring: which keypad lines go to GPIO inputs, which go to ground, where the pull-up resistors are, and which six keys you use. Explain why each of these keys now has its own interrupt, and why no combination of them can ghost. Which unused keys must never be pressed, and why?</li>
+            <li>Design a driver for your wiring that uses only interrupts and a debounce timer, with no polling. Describe what the IRQ handler and the timer callback each do, and in which context each runs.</li>
             <li>Compare this design with your Mission 1 design: the number of GPIOs, correct key combinations, debounce, latency, and what the reader and the server must do if a packet is sent only when the state changes.</li>
           </ul>
         </li>
