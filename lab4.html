@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Lab 4 for RTES913: EOS — interrupt-driven GPIO input and timed Overbug facilities.">
-  <title>Lab 4 - Interrupt-Driven Input and Timed Facilities</title>
+  <meta name="description" content="Lab 4 for RTES913: EOS — add an interrupt-driven idle mode to the Lab 2 keypad controller and run the Overbug round and facilities on a 50 ms game clock.">
+  <title>Lab 4 - Interrupts, Signals, and Timed Facilities</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -26,52 +26,78 @@
   <main class="page">
     <section class="hero lab-hero">
       <p class="eyebrow">RTES913 - EOS - Overbug</p>
-      <h1>Lab 4: Interrupt-Driven Input and Timed Facilities</h1>
+      <h1>Lab 4: Interrupts, Signals, and Timed Facilities</h1>
       <p class="subtitle">
-        Turn a button edge into a debounced notification, then make the
-        Overbug round and workstations progress on independent timers.
+        Let the keypad controller sleep until a key press wakes it, then make the
+        Overbug round and workstations run on a 50 ms game clock.
       </p>
     </section>
 
     <section class="panel">
       <h2>Before you begin</h2>
       <div class="callout warning">
-        <strong>Linux / Raspberry Pi OS only</strong>
-        Mission 1 uses a Linux kernel module, GPIO IRQs, and <code>SIGIO</code>. Mission 2 requires a repeating
-        timing source that wakes the server. Windows support is not required.
+        <strong>Kernel warning: </strong>
+        As in Lab 2, boot the Raspberry Pi with the clean <code>rpi-6.1.y</code>
+        GPIO-lab kernel built in Lab 1's appendix and build the module against
+        its matching source tree. Verify that <code>uname -r</code> exactly
+        matches the <code>$KREL</code> printed during that build.
+      </div>
+      <div class="callout info">
+        <strong>Where each part runs: </strong>
+        Mission 1 (<code>driver.c</code> and <code>reader.c</code>) runs on each
+        Raspberry Pi controller; its kernel module is cross-compiled in the
+        Ubuntu VM. Mission 2 (<code>server.c</code>) and the display run on the
+        Ubuntu PC or VM. You need at least one Raspberry Pi controller; any other players can use <code>Lab4/player.py</code> on the Ubuntu machine.
       </div>
       <p>Before starting this lab, make sure you have:</p>
       <ul>
-        <li>completed Lab 2's GPIO wiring and tested its reader on each Raspberry Pi controller;</li>
-        <li>a completed Lab 3 server for two to four players, ready to copy into <code>Lab4/server.c</code>; and</li>
-        <li>the clean Linux 6.1 source tree used to cross-compile the Lab 4 kernel module.</li>
+        <li>a working Lab 2 controller: the keypad wiring, <code>driver.c</code>, and <code>reader.c</code>, with every single key and every pair of keys 1&ndash;6 reported correctly;</li>
+        <li>the Ubuntu PC or VM from Labs 2 and 3, with <code>pygame-ce</code> installed; and</li>
+        <li>the clean Linux 6.1 source tree and the arm64 cross-compiler used to build the Lab 2 module.</li>
       </ul>
       <p>This lab assumes you understand:</p>
       <ul>
-        <li>the Lab 2 GPIO driver, reader, and <code>OBIN</code> packet path;</li>
-        <li>the Lab 3 server's shared game state and <code>OBST</code> display updates;</li>
-        <li>basic ideas of interrupts, timers, and UDP communication;</li>
+        <li>the Lab 2 keypad scan, the <code>/dev/overbug_buttons</code> device, <code>OBTN XX</code>, and the <code>OBIN</code> packet;</li>
+        <li>the Lab 3 game rules and the <code>OBST</code> packet; and</li>
+        <li>the basic ideas of interrupts, wait queues, signals, and interval timers.</li>
       </ul>
-      <p>By the end, you will replace input polling with interrupt-driven input, debounce physical buttons, and use a 50 ms server timer to update held movement and the remaining time of each active facility.</p>
+      <p>
+        By the end, your controller will poll only while someone is playing and wait for a GPIO interrupt
+        while it is idle, and your server will advance the round, three welders, and two verifiers on a
+        fixed 50 ms game step.
+      </p>
+
+      <h3>Lab 4 files</h3>
+      <table>
+        <thead><tr><th>File</th><th>Ownership</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>driver.c</code></td><td>Student</td><td>Your Lab 2 driver, extended with the idle mode in Mission 1.</td></tr>
+          <tr><td><code>reader.c</code></td><td>Student</td><td>Your Lab 2 reader, extended to sleep until <code>SIGIO</code> in Mission 1.</td></tr>
+          <tr><td><code>Makefile</code></td><td>Student</td><td>The <code>module</code>, <code>reader</code>, <code>server</code>, and <code>clean</code> targets.</td></tr>
+          <tr><td><code>server.c</code>, <code>server_common.h</code>, <code>game_core.h</code></td><td>Provided, changed by you</td><td>The Mission 2 starting point: Lab 3's <code>server_single</code> with the simulated work removed and a <code>--players</code> option added. It still uses the Lab 3 rules.</td></tr>
+          <tr><td><code>overbug_protocol.h</code>, <code>overbug_world.h</code></td><td>Provided</td><td>The <code>OBIN</code> packet and the facility map. Do not change them.</td></tr>
+          <tr><td><code>display.py</code>, <code>player.py</code></td><td>Provided</td><td>The Lab 3 display, and the keyboard controller with a <code>--players</code> option for players without a Raspberry Pi.</td></tr>
+        </tbody>
+      </table>
     </section>
 
     <section class="panel">
       <h2>System overview</h2>
-      <div class="lab3-system-map lab4-system-map" aria-label="Lab 4 event path">
+      <div class="lab3-system-map lab4-system-map" aria-label="Lab 4 input and timing path">
         <div class="lab3-external">
-          <strong>Six physical buttons</strong>
-          <span>GPIO edges from one Raspberry Pi controller.</span>
+          <strong>Keypad controller</strong>
+          <span>Two rows and three columns on five GPIO lines, as in Lab 2.</span>
         </div>
         <div class="lab3-arrow" aria-hidden="true">
-          <span>rising / falling IRQ</span>
+          <span>scan / column IRQ</span>
           <b>&rarr;</b>
         </div>
         <section class="lab3-server-boundary" aria-label="Student-owned Lab 4 driver and reader">
           <p class="lab3-server-title"><span>Mission 1</span> <code>driver.c</code> + <code>reader.c</code></p>
           <div class="lab3-server-jobs">
-            <article><strong>IRQ</strong><span>Schedule one delayed debounce timer.</span></article>
-            <article><strong>Timer</strong><span>Read stable GPIO state and publish only changes.</span></article>
-            <article><strong>SIGIO</strong><span>Wake the reader, which sends <code>OBIN</code>.</span></article>
+            <article><strong>POLLING</strong><span>Scan on every read, as in Lab 2.</span></article>
+            <article><strong>ARMED</strong><span>When idle, wait for a column IRQ.</span></article>
+            <article><strong>SIGIO</strong><span>Wake the reader to poll again.</span></article>
           </div>
         </section>
         <div class="lab3-arrow" aria-hidden="true">
@@ -81,237 +107,533 @@
         <section class="lab3-server-boundary" aria-label="Student-owned Lab 4 timed server">
           <p class="lab3-server-title"><span>Mission 2</span> <code>server.c</code></p>
           <div class="lab3-server-jobs lab4-timed-facilities">
-            <article><strong>Timed facilities</strong><span>Use each 50 ms tick to move held inputs and advance the round, three welders, and two verifiers.</span></article>
+            <article><strong>50 ms game step</strong><span>Move players by their latest inputs and advance the round, three welders, and two verifiers, then send <code>OBST</code> to the display.</span></article>
           </div>
         </section>
       </div>
 
-      <h3>How a button press updates the game</h3>
-      <pre><code>Player presses or releases a button
-                |
-                v
-Driver waits 20 ms, checks that the button state is stable,
-and makes the new OBTN state available to the reader
-                |
-                v
-Reader reads OBTN and sends one OBIN packet to the server
-                |
-                v
-Server receives OBIN at any time and saves that player's latest button state
-                |
-                v
-Every 50 ms, the server uses the saved states to:
-  - move players who are holding a direction
-  - reduce the remaining time of active facilities
-  - send the latest OBST game update to the display</code></pre>
     </section>
 
     <section class="panel">
-      <h2>1. Mission 1 — replace polling with IRQ, timer, and signal</h2>
+      <h2>1. Mission 1 — idle the controller on an interrupt</h2>
+      <!-- <p>
+        The Lab 2 controller scans the keypad and sends a packet 60 times a second whether or not anyone
+        is playing. During a game that is what we want: a key change reaches the server within about
+        16.7 ms, and a lost UDP packet is corrected by the next one. When nobody touches the keypad,
+        every scan and every packet only repeats <code>OBTN 00</code>.
+      </p> -->
       <p>
-        The device name and text protocol do not change: <code>/dev/overbug_buttons</code> still returns
-        <code>OBTN XX\n</code>. What changes is <em>when</em> the reader receives it. Remove the Lab 2
-        <code>--hz</code> option and all fixed-rate sleep logic.
+        Mission 1 keeps the Lab 2 polling path for active play and adds an idle mode. After all keys have
+        been released for <code>idle_ms</code>, a read-only module parameter that defaults to
+        5000 ms (5 seconds), the driver stops being polled: it waits for a GPIO interrupt,
+        and the reader sleeps until the driver wakes it with <code>SIGIO</code>. The device name, the
+        <code>OBTN XX\n</code> text, and the <code>OBIN</code> packet do not change.
       </p>
-      <pre><code>GPIO edge
-  -&gt; IRQ handler: wake the shared debounce timer
-  -&gt; timer callback: read six GPIO values and compare stable mask
-  -&gt; changed mask: store state, wake wait queue, signal SIGIO to reader
-  -&gt; reader SIGIO handler: wake the event loop
-  -&gt; reader read(): OBTN XX, then send one OBIN UDP packet</code></pre>
 
-      <h3>Driver contract</h3>
+      <h3>Two driver modes</h3>
       <table>
-        <thead><tr><th>Component</th><th>Required behavior</th></tr></thead>
+        <thead><tr><th>Mode</th><th>Rows</th><th>What decides when the keypad is read</th><th><code>read()</code></th></tr></thead>
         <tbody>
-          <tr><td>GPIO setup</td><td>Request all six lines with <code>gpio_request()</code> and configure them with <code>gpio_direction_input()</code>.</td></tr>
-          <tr><td>IRQ</td><td>Map each line with <code>gpio_to_irq()</code>, then request both rising and falling edges. The handler must not read GPIO or notify userspace; it only restarts the shared debounce timer.</td></tr>
-          <tr><td>Debounce timer</td><td>Use one <code>timer_list</code> and the read-only module parameter <code>debounce_ms</code>, defaulting to 20. The callback reads the complete mask with <code>gpio_get_value()</code> and publishes it only if it differs from the last delivered mask.</td></tr>
-          <tr><td>Device read</td><td>A normal <code>read()</code> blocks until a changed debounced mask is ready.</td></tr>
-          <tr><td>Notification</td><td>Implement a wait queue. Store the new state first, then call <code>wake_up_interruptible()</code> and <code>kill_fasync(..., SIGIO, POLL_IN)</code>.</td></tr>
-          <tr><td>Cleanup</td><td>On unload: prevent new opens, deregister the device, disable and free every IRQ first, stop the timer with <code>del_timer_sync()</code>, and call <code>gpio_free()</code> for every requested line.</td></tr>
+          <tr><td><strong>POLLING</strong> (mode at load)</td><td>As in Lab 2: inputs, except the row being scanned.</td><td>The reader's <code>--hz</code> loop.</td><td>Scans and returns the current state immediately.</td></tr>
+          <tr><td><strong>ARMED</strong></td><td>Both rows driven low.</td><td>A falling edge on a column GPIO.</td><td>Returns <code>EAGAIN</code> to a non-blocking reader until a key press wakes it.</td></tr>
         </tbody>
       </table>
 
-      <h3>Reader contract</h3>
+      <h3>How input reaches the game</h3>
+      <figure class="pipeline-figure">
+        <div class="pipeline-viewport">
+          <svg class="pipeline-svg lab4-flow-svg" viewBox="0 0 900 460" role="img" aria-labelledby="lab4-flow-title lab4-flow-desc">
+            <title id="lab4-flow-title">How input reaches the game in Lab 4</title>
+            <desc id="lab4-flow-desc">
+              Four lanes (driver, reader, UDP, server) across three phases. While playing, the driver
+              is in POLLING and the reader sends about 60 OBIN packets per second. After idle_ms with
+              every key released, the driver is ARMED, the reader sleeps in sigsuspend, no packets are
+              sent, and the server keeps the last state 00. When a key is pressed, a column IRQ returns
+              the driver to POLLING and sends SIGIO, the reader resumes, and the server uses the new
+              state on its next 50 ms step.
+            </desc>
+            <defs>
+              <marker id="lab4-flow-arrowhead" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="5" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" class="pipeline-arrowhead"></path>
+              </marker>
+            </defs>
+              <g class="pipeline-node pipeline-student-node lab4-flow-phase">
+                <rect x="130" y="20" width="240" height="60" rx="12"></rect>
+                <text x="250" y="46">
+                  <tspan x="250">Playing</tspan>
+                  <tspan class="pipeline-node-detail" x="250" dy="20">driver in POLLING</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node lab4-flow-phase">
+                <rect x="390" y="20" width="240" height="60" rx="12"></rect>
+                <text x="510" y="46">
+                  <tspan x="510">Idle for idle_ms</tspan>
+                  <tspan class="pipeline-node-detail" x="510" dy="20">driver in ARMED</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node lab4-flow-phase">
+                <rect x="650" y="20" width="240" height="60" rx="12"></rect>
+                <text x="770" y="46">
+                  <tspan x="770">Key pressed</tspan>
+                  <tspan class="pipeline-node-detail" x="770" dy="20">an IRQ wakes the chain</tspan>
+                </text>
+              </g>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="142">Driver</text>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="130" y="104" width="240" height="66" rx="12"></rect>
+                <text x="250" y="133">
+                  <tspan x="250">Scan on every read()</tspan>
+                  <tspan class="pipeline-node-detail" x="250" dy="20">one row low at a time</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node">
+                <rect x="390" y="104" width="240" height="66" rx="12"></rect>
+                <text x="510" y="133">
+                  <tspan x="510">Both rows driven low</tspan>
+                  <tspan class="pipeline-node-detail" x="510" dy="20">waits for a column edge</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="650" y="104" width="240" height="66" rx="12"></rect>
+                <text x="770" y="133">
+                  <tspan x="770">Column edge → IRQ</tspan>
+                  <tspan class="pipeline-node-detail" x="770" dy="20">back to POLLING, sends SIGIO</tspan>
+                </text>
+              </g>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="232">Reader</text>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="130" y="194" width="240" height="66" rx="12"></rect>
+                <text x="250" y="223">
+                  <tspan x="250">Read and send</tspan>
+                  <tspan class="pipeline-node-detail" x="250" dy="20">every 16.7 ms (60 Hz)</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node">
+                <rect x="390" y="194" width="240" height="66" rx="12"></rect>
+                <text x="510" y="223">
+                  <tspan x="510">read() returns EAGAIN</tspan>
+                  <tspan class="pipeline-node-detail" x="510" dy="20">sleeps in sigsuspend()</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="650" y="194" width="240" height="66" rx="12"></rect>
+                <text x="770" y="223">
+                  <tspan x="770">SIGIO wakes it</tspan>
+                  <tspan class="pipeline-node-detail" x="770" dy="20">reads at once, then 60 Hz</tspan>
+                </text>
+              </g>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="322">UDP</text>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="130" y="284" width="240" height="66" rx="12"></rect>
+                <text x="250" y="313">
+                  <tspan x="250">60 OBIN per second</tspan>
+                  <tspan class="pipeline-node-detail" x="250" dy="20">full state every time</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node">
+                <rect x="390" y="284" width="240" height="66" rx="12"></rect>
+                <text x="510" y="313">
+                  <tspan x="510">No packets</tspan>
+                  <tspan class="pipeline-node-detail" x="510" dy="20">the last one sent was 00</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="650" y="284" width="240" height="66" rx="12"></rect>
+                <text x="770" y="313">
+                  <tspan x="770">OBIN resumes</tspan>
+                  <tspan class="pipeline-node-detail" x="770" dy="20">about 1 ms after the press</tspan>
+                </text>
+              </g>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="412">Server</text>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="130" y="374" width="240" height="66" rx="12"></rect>
+                <text x="250" y="403">
+                  <tspan x="250">Saves latest state</tspan>
+                  <tspan class="pipeline-node-detail" x="250" dy="20">acts every 50 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node">
+                <rect x="390" y="374" width="240" height="66" rx="12"></rect>
+                <text x="510" y="403">
+                  <tspan x="510">Keeps state 00</tspan>
+                  <tspan class="pipeline-node-detail" x="510" dy="20">the round keeps counting</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="650" y="374" width="240" height="66" rx="12"></rect>
+                <text x="770" y="403">
+                  <tspan x="770">Uses the new state</tspan>
+                  <tspan class="pipeline-node-detail" x="770" dy="20">on the next 50 ms step</tspan>
+                </text>
+              </g>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="250" y1="173" x2="250" y2="192"></line>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="250" y1="263" x2="250" y2="282"></line>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="250" y1="353" x2="250" y2="372"></line>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="770" y1="173" x2="770" y2="192"></line>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="770" y1="263" x2="770" y2="282"></line>
+              <line class="pipeline-arrow lab4-flow-arrow" x1="770" y1="353" x2="770" y2="372"></line>
+          </svg>
+        </div>
+        <figcaption>
+          Read each column from top to bottom to follow one key state from the keypad to the game;
+          read the columns from left to right to follow time. While the controller is idle, only the
+          server keeps running.
+        </figcaption>
+      </figure>
+
+      <h3>Why ARMED drives both rows low</h3>
+      <!-- <p>
+        In Lab 2, a pressed key changes a column only while its row is driven low; with every row as an
+        input, a press does not change any GPIO level, so there is nothing to interrupt on. In ARMED, both
+        rows are driven low, so pressing any of keys 1&ndash;6 pulls its column low and produces a falling
+        edge on C1, C2, or C3.
+      </p> -->
+      <figure class="lab-figure lab4-full-figure">
+        <img src="assets/lab4-keypad-interrupt.svg"
+          alt="A 2 by 2 keypad in ARMED: columns C1 and C2 each have a pull-up resistor to 3.3 volts and a falling-edge interrupt, and both rows R1 and R2 are driven low. Only key 4 at R2 C1 is pressed, so C1 falls from 1 to 0 and raises an interrupt while C2 stays at 1. A plot shows the C1 voltage dropping from 3.3 volts to 0 volts at the press, with a little contact bounce."
+          loading="lazy">
+      </figure>
+      <!-- <div class="callout warning">
+        <strong>An exception to Lab 2's one-row rule</strong>
+        Lab 2 drives only one row low at a time so that a low row and a high row are never shorted
+        through two pressed keys in the same column. In ARMED both rows are at the same low level, so two
+        keys in one column connect two low outputs and no current flows. The other half of the rule still
+        holds: never drive a row high.
+      </div>
       <p>
-        The reader is an event bridge, not a polling loop. <code>SIGIO</code> is a <strong>doorbell</strong> that
-        means “the device may have a new state”; it does not contain the button mask. The reader obtains the
-        authoritative state with <code>read()</code>, converts <code>OBTN XX\n</code> into the six-byte
-        <code>OBIN</code> packet, and sends it to the game server.
-      </p>
-      <pre><code>driver stores a changed stable mask
-  -&gt; driver sends SIGIO                 (doorbell only)
-  -&gt; reader handler sets a flag         (no read or UDP here)
-  -&gt; reader event loop reads OBTN XX    (real button data)
-  -&gt; reader sends OBIN to the server</code></pre>
-      <!-- <ul>
-        <li><strong>Prepare safely:</strong> block <code>SIGIO</code>, then install <code>sigaction(SIGIO)</code>. Its handler performs exactly one async-signal-safe action: set a <code>volatile sig_atomic_t</code> notification flag.</li>
-        <li><strong>Subscribe to the device:</strong> open with <code>O_NONBLOCK</code>, use <code>fcntl(fd, F_SETOWN, getpid())</code> to name this reader as the signal recipient, then enable <code>O_ASYNC | O_NONBLOCK</code>. <code>O_ASYNC</code> permits the driver's <code>kill_fasync()</code> call to deliver <code>SIGIO</code>; <code>O_NONBLOCK</code> makes an empty <code>read()</code> return <code>EAGAIN</code> rather than sleep.</li>
-        <li><strong>Drain before sleeping:</strong> while <code>SIGIO</code> remains blocked, read and send every available <code>OBTN</code> state until <code>read()</code> returns <code>EAGAIN</code>. Signals can merge, so the device read—not the number of signals—is the source of truth.</li>
-        <li><strong>Sleep without a race:</strong> after draining, call <code>sigsuspend()</code> with the old signal mask. It atomically unblocks <code>SIGIO</code> and sleeps. A button event therefore cannot arrive between “the queue is empty” and “the reader is asleep.”</li>
-        <li><strong>Initialize server state:</strong> send a zero-mask packet once at startup to clear stale server movement. After that, send one <code>OBIN</code> packet for each state returned by the device.</li>
-      </ul>
-      <pre><code>block SIGIO; install handler; enable O_ASYNC
-send OBIN(0) once
-for (;;) {
-    sigio_received = 0;
-    while (read(device) returns OBTN XX)
-        send OBIN(XX);
-    /* read() returned EAGAIN; SIGIO is still blocked here */
-    while (!sigio_received)
-        sigsuspend(&amp;old_mask);    /* unblock SIGIO and sleep atomically */
-}</code></pre> -->
+        In ARMED, a column only tells you that <em>some</em> key in that column is down; it cannot tell
+        which row, and a second key in an already-low column produces no edge. That is enough here: ARMED
+        is entered only when every key is released, so the first press always produces an edge, and from
+        then on the full POLLING scan decides every key.
+      </p> -->
 
-      <h3>Build and exercise Mission 1</h3>
+      <h3>In your report</h3>
       <p>
-        Write your own <code>Makefile</code> for Lab 4; one is not provided. It should offer a
-        <code>module</code> target that cross-compiles <code>overbug_buttons.ko</code>, a
-        <code>reader</code> target that builds <code>reader</code>, a <code>server</code> target that
-        builds <code>server</code>, and a matching <code>clean</code> target. The commands below assume
-        those targets exist.
+        Draw a flowchart of your Mission 1 implementation and explain how you implemented it. Cover the
+        driver in both modes, including how it enters ARMED, what the IRQ handler does, and how
+        <code>read()</code> behaves in each mode, as well as the reader's loop and how it waits for
+        <code>SIGIO</code>.
       </p>
-      <p>
-        Cross-compile the kernel module in the Ubuntu VM against the clean 6.1
-        source tree. The Pi installation does not include a
-        <code>/lib/modules/$(uname -r)/build</code> tree.
-      </p>
-      <pre><code># Ubuntu VM
-cd Lab4
-make KDIR=/path/to/linux-rpi-6.1-gpio \
-    ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- module
-scp overbug_buttons.ko &lt;pi-user&gt;@&lt;pi-address&gt;:~/Lab4/</code></pre>
 
-      <pre><code># Raspberry Pi
-cd ~/Lab4
-make reader
-sudo insmod overbug_buttons.ko debounce_ms=20
-./reader --server &lt;PC_IP&gt; --player 1
-</code></pre>
-      <p class="note">A held direction remains active at the server until the release edge sends a new mask. That is why the reader no longer needs a 60 Hz polling loop.</p>
-
-      <!-- <h3>Test IRQ and debounce delivery</h3>
-      <p>
-        <code>test.c</code> opens the device through the same <code>SIGIO</code> path as <code>reader.c</code>.
-        Stop <code>reader</code> first: the Lab 4 driver permits one device reader at a time.
-      </p>
-      <pre><code>cd Lab4
-make test
-
-# Terminal A: watch for kernel errors while testing
-sudo dmesg -w
-
-# Terminal B: press and release one button ten times in 30 seconds
-./test --duration 30 --expect 20
-
-# Verify that the GPIO IRQ counters increase
-grep overbug /proc/interrupts</code></pre>
-      <ul>
-        <li>Each line reports a debounced <code>OBTN</code> state, changed button names, and the gap since the previous delivered state.</li>
-        <li>The summary must show the expected number of events and zero duplicate masks.</li>
-        <li>The tool measures delivery times visible in userspace. It cannot measure the electrical edge-to-IRQ latency without external hardware instrumentation.</li>
-      </ul> -->
     </section>
 
     <section class="panel">
       <h2>2. Mission 2 — timed multiplayer facilities</h2>
       <p>
-        Copy your final Lab 3 server into <code>Lab4/</code> first. Keep its multiplayer behavior and
-        synchronization design, then add the timing rules below.
+        Start from the provided <code>Lab4/server.c</code>, <code>server_common.h</code>, and
+        <code>game_core.h</code>: Lab 3's single-thread server with the simulated work removed and a
+        <code>--players</code> option added. As provided, it still follows the Lab 3 rules. It sleeps until
+        an input packet arrives or about 16 ms pass, then updates the game by the real time since the last
+        update. Welding and verification finish immediately, and the round stays at 180,000 ms. You may
+        change these three files. Keep <code>overbug_world.h</code>, the <code>OBIN</code> packet format, and the
+        <code>OBST</code> format.
       </p>
       <pre><code>cd Lab4
-cp /path/to/your/completed/Lab3/server.c server.c
-make server</code></pre>
+make server
+./server --help</code></pre>
 
       <h3>Required timing design</h3>
       <p>
-        The game must take one small step every 50 ms. Make a repeating timer that tells the server when a step is
-        due. The timer's job is only to wake the server. Do all game work in the normal server code: move players,
-        update machines, and send the latest game state there.
+        The game must take one step every 50 ms. Replace the provided sleep loop with a repeating timer
+        that tells the server when a step is due. The timer's job is only to wake the server. Do all game
+        work in the normal server code: move players, update machines, and send the latest game state there.
       </p>
       <p>
         Use each 50 ms game step to calculate the remaining time for the round and for every active welder and
         verifier. Each facility needs its own remaining-time value, because several facilities may be working at
-        the same time. A welder counts down only while a player is soldering; a verifier counts down by itself.
+        the same time. Keep all countdowns as whole milliseconds.
       </p>
       <p>
         Sometimes the server will be busy and miss one or more timer notices. Do not lose that time. Each time the
         server wakes up, use a clock that only moves forward to find how many 50 ms steps have really passed. Run
-        all of those steps before sending the next game update. Keep all countdowns as whole milliseconds.
+        all of those steps before sending the next game update.
       </p>
-      <pre><code>Every 50 ms: tell the main server that a game step is due.
+      <figure class="pipeline-figure">
+        <div class="pipeline-viewport">
+          <svg class="pipeline-svg lab4-flow-svg" viewBox="0 0 900 470" role="img" aria-labelledby="lab4-step-title lab4-step-desc">
+            <title id="lab4-step-title">How the 50 ms timer drives the game steps</title>
+            <desc id="lab4-step-desc">
+              Top: a timeline. The timer asks for a step at 50, 100, 150, 200, and 250 ms. The server
+              handles the first two at once and sends OBST packets with tick_id 1 and 2. It is then busy,
+              so the notices at 150 and 200 ms arrive late; when it wakes it runs both due steps and sends
+              one OBST packet with tick_id 4, so tick_id 3 is never sent. The notice at 250 ms is handled
+              at once and sends tick_id 5. Bottom: each time the server wakes, it counts the due steps
+              from the monotonic clock, runs every due step (move players and run Action presses, count
+              down the round and the facilities, finish facilities that reach zero), and then sends one
+              OBST packet with the latest state.
+            </desc>
+            <defs>
+              <marker id="lab4-step-arrowhead" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="10" refY="5" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" class="pipeline-arrowhead"></path>
+              </marker>
+            </defs>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="72">Timer</text>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="145">Server</text>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="222">OBST</text>
+              <g class="pipeline-node pipeline-interface-node">
+                <rect x="120" y="50" width="80" height="34" rx="10"></rect>
+                <text x="160" y="72">
+                  <tspan x="160">50 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-interface-node">
+                <rect x="260" y="50" width="80" height="34" rx="10"></rect>
+                <text x="300" y="72">
+                  <tspan x="300">100 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-interface-node lab4-missed">
+                <rect x="400" y="50" width="80" height="34" rx="10"></rect>
+                <text x="440" y="72">
+                  <tspan x="440">150 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-interface-node lab4-missed">
+                <rect x="540" y="50" width="80" height="34" rx="10"></rect>
+                <text x="580" y="72">
+                  <tspan x="580">200 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-interface-node">
+                <rect x="680" y="50" width="80" height="34" rx="10"></rect>
+                <text x="720" y="72">
+                  <tspan x="720">250 ms</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="128" y="122" width="64" height="40" rx="10"></rect>
+                <text x="160" y="147">
+                  <tspan x="160">1 step</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="268" y="122" width="64" height="40" rx="10"></rect>
+                <text x="300" y="147">
+                  <tspan x="300">1 step</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-provided-node">
+                <rect x="356" y="122" width="238" height="40" rx="10"></rect>
+                <text x="475" y="147">
+                  <tspan x="475">server busy</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node lab4-flow-phase">
+                <rect x="600" y="122" width="72" height="40" rx="10"></rect>
+                <text x="636" y="147">
+                  <tspan x="636">2 steps</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="688" y="122" width="64" height="40" rx="10"></rect>
+                <text x="720" y="147">
+                  <tspan x="720">1 step</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="128" y="200" width="64" height="34" rx="10"></rect>
+                <text x="160" y="222">
+                  <tspan x="160">#1</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="268" y="200" width="64" height="34" rx="10"></rect>
+                <text x="300" y="222">
+                  <tspan x="300">#2</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node lab4-flow-phase">
+                <rect x="604" y="200" width="64" height="34" rx="10"></rect>
+                <text x="636" y="222">
+                  <tspan x="636">#4</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="688" y="200" width="64" height="34" rx="10"></rect>
+                <text x="720" y="222">
+                  <tspan x="720">#5</tspan>
+                </text>
+              </g>
+              <text class="pipeline-node-detail lab4-step-note" x="580" y="258">no OBST #3: two steps, one packet</text>
+              <line class="pipeline-arrow lab4-step-arrow" x1="160" y1="87" x2="160" y2="119"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="300" y1="87" x2="300" y2="119"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="720" y1="87" x2="720" y2="119"></line>
+              <line class="pipeline-arrow lab4-step-arrow lab4-missed-arrow" x1="440" y1="87" x2="440" y2="119"></line>
+              <line class="pipeline-arrow lab4-step-arrow lab4-missed-arrow" x1="580" y1="87" x2="580" y2="119"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="160" y1="165" x2="160" y2="197"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="300" y1="165" x2="300" y2="197"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="636" y1="165" x2="636" y2="197"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="720" y1="165" x2="720" y2="197"></line>
+              <line class="lab4-step-divider" x1="20" y1="282" x2="880" y2="282"></line>
+              <text class="pipeline-link-label lab4-flow-lane" x="20" y="312">Each time the server wakes</text>
+              <g class="pipeline-node pipeline-interface-node">
+                <rect x="40" y="334" width="150" height="110" rx="10"></rect>
+                <text x="115" y="384">
+                  <tspan x="115">Timer notice</tspan>
+                  <tspan class="pipeline-node-detail" x="115" dy="20">wakes the server</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="212" y="334" width="196" height="110" rx="10"></rect>
+                <text x="310" y="374">
+                  <tspan x="310">Count due steps</tspan>
+                  <tspan class="pipeline-node-detail" x="310" dy="20">from the monotonic clock</tspan>
+                  <tspan class="pipeline-node-detail" x="310" dy="20">(can be more than one)</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node lab4-flow-phase">
+                <rect x="430" y="334" width="260" height="110" rx="10"></rect>
+                <text x="560" y="364">
+                  <tspan x="560">For each due step</tspan>
+                  <tspan class="pipeline-node-detail" x="560" dy="20">move players, run Actions</tspan>
+                  <tspan class="pipeline-node-detail" x="560" dy="20">count down round, facilities</tspan>
+                  <tspan class="pipeline-node-detail" x="560" dy="20">finish facilities at 0</tspan>
+                </text>
+              </g>
+              <g class="pipeline-node pipeline-student-node">
+                <rect x="712" y="334" width="160" height="110" rx="10"></rect>
+                <text x="792" y="384">
+                  <tspan x="792">Send one OBST</tspan>
+                  <tspan class="pipeline-node-detail" x="792" dy="20">with the latest state</tspan>
+                </text>
+              </g>
+              <line class="pipeline-arrow lab4-step-arrow" x1="192" y1="389" x2="210" y2="389"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="410" y1="389" x2="428" y2="389"></line>
+              <line class="pipeline-arrow lab4-step-arrow" x1="692" y1="389" x2="710" y2="389"></line>
+          </svg>
+        </div>
+        <figcaption>
+          Top: the timer asks for a step every 50 ms. When the server is busy it wakes late, runs every
+          step that is due, and sends one <code>OBST</code> packet, so <code>tick_id</code> jumps from 2 to 4.
+          Bottom: what the server does each time it wakes.
+        </figcaption>
+      </figure>
+      <div class="callout warning">
+        <strong>Input is not synchronized with the game steps</strong>
+        Readers send <code>OBIN</code> packets on their own clocks, so packets can arrive at any time between
+        50 ms steps, or not at all while a controller is idle: do not assume one packet per step, and do not
+        move a player when a packet arrives.
+      </div>
 
-When the main server runs:
-    work out how many 50 ms steps have passed
-    reduce the remaining time of every active facility for every missed step
-    run the matching game updates
-    send the current game state</code></pre>
+      <!-- <h3>Input between game steps</h3>
+      <p>
+        A reader sends about 60 <code>OBIN</code> packets a second while its player is active and none at all
+        while its controller is idle, but the game steps every 50 ms. The two rates are independent, so the
+        game must not depend on when packets arrive.
+      </p>
+      <ul>
+        <li><strong>On arrival, only record.</strong> When an <code>OBIN</code> packet arrives, save it as that player's latest button state. As in Lab 3, also queue an Action press, meaning an Action bit that is 0 in the player's previous packet and 1 in this one, in arrival order. Do not move the player or operate a facility at that moment.</li>
+        <li><strong>On each step, act.</strong> Move every player by the directions in their latest saved state, then run the queued Action presses in arrival order, at most one per player per step (the Lab 3 rule).</li>
+        <li><strong>Movement.</strong> Players still move at 185 pixels per second, which is 9.25 pixels per 50 ms step, with the Lab 3 map boundary and facility collision rules.</li>
+        <li><strong>Silence.</strong> If no packet arrives, the player keeps its last saved state. Before an idle controller goes silent, it has sent <code>00</code> for <code>idle_ms</code>, so its player is standing still.</li>
+      </ul>
+      <pre><code>reader:      OBIN(08) OBIN(08) OBIN(08) ... OBIN(00) OBIN(00) ... (idle_ms) ... no packets
+server:      save 08  save 08  save 08      save 00  save 00
+50 ms step:     move  -&gt;  move  -&gt;  move  -&gt;  stop  -&gt;  stop  -&gt;  stop  -&gt;  stop</code></pre> -->
 
-      <h3>Continuous movement from event-driven input</h3>
+      <h3>Player movement</h3>
       <p>
-        A held direction button must keep a player moving, but the reader must <strong>not</strong> send repeated
-        UDP packets while it is held. The driver sends one event when the button is pressed and another when it is
-        released. When the server receives an <code>OBIN</code> packet, save that player's current button state.
-        Every 50 ms, move each player using the saved state. When the player releases the direction button, the
-        next 50 ms step stops the player.
+        Players still move at 185 pixels per second, which is 9.25 pixels per 50 ms step, using the
+        directions in their latest saved input. The Lab 3 map boundary and facility collision rules do not change.
       </p>
-      <p>
-        The server keeps listening for <code>OBIN</code> packets, even between 50 ms game steps. When a packet
-        arrives, it immediately replaces that player's saved button state. It does <strong>not</strong> move the
-        player at that moment. When the next game step is due, the server uses the newest saved state to update the
-        game.
-      </p>
-      <pre><code>reader:  press Right -&gt; OBIN(Right) ---------------- release -&gt; OBIN(no Right)
-server:                save Right mask                         clear Right mask
-50 ms tick:            move -&gt; move -&gt; move -&gt; move -&gt; stop</code></pre>
-      <p>
-        In other words, do not move a player as soon as a packet arrives. A packet only records which buttons are
-        currently held. The 50 ms game step moves players and updates the machines. This makes held movement smooth
-        without making the reader send packets again and again.
-      </p>
+
+      <h3>Timed objects</h3>
       <table>
         <thead><tr><th>Timed object</th><th>Start and pause rule</th><th>Completion</th></tr></thead>
         <tbody>
-          <tr><td>Round</td><td>Start at 180,000 ms (3 minutes). Count down on every 50 ms step.</td><td>Stop at zero. End the game and stop all movement and machine work, but keep sending game updates.</td></tr>
-          <tr><td>Each welder</td><td>When it has a board and material waiting, it needs 2,000 ms of work. Count down only while a nearby player is holding Solder. Pause when nobody is soldering.</td><td>Put one material onto the board, remove it from the waiting material, reset the progress display, and make the board ready for testing.</td></tr>
-          <tr><td>Each verifier</td><td>When a board is placed, it needs 4,000 ms. It counts down by itself. The board must stay in the verifier while this happens.</td><td>Check the board when time is up. Mark it as passed or failed. Only a passed board finishes an order.</td></tr>
-          <tr><td>Other facilities</td><td>Material bins, intake, tables, shipping, and trash work immediately.</td><td>Do not add a delay or change the packet format.</td></tr>
+          <tr><td>Round</td><td>Start at 180,000 ms (3 minutes). Count down on every 50 ms step.</td><td>Stop at zero and set <code>game_over</code>. Stop all movement and machine work, but keep sending game updates.</td></tr>
+          <tr><td>Each welder</td><td>Solder is now <strong>held</strong>, replacing Lab 3's rule that one Solder press finishes the weld. When a welder holds a board and a pending material, it needs 2,000 ms of work. It counts down on a step only if at least one player is holding Solder and this welder is that player's nearest facility within 54 pixels, the same rule Action uses. Several soldering players do not make it faster. When nobody is soldering it pauses and keeps its remaining time.</td><td>Add the material to the board, clear the pending material, make the board ready to test, and reset the progress. As in Lab 3, the board cannot be picked up while a material is pending.</td></tr>
+          <tr><td>Each verifier</td><td>When a board is placed, it needs 4,000 ms. It counts down by itself. The board cannot be picked up until it has a result.</td><td>Apply the Lab 3 check: pass the board and lock the first matching unlocked order, or fail it. Only a passed, locked board can be shipped.</td></tr>
+          <tr><td>Other facilities</td><td>Material bins, intake, tables, shipping, and recycle work immediately, as in Lab 3.</td><td>Do not add a delay or change the packet format.</td></tr>
         </tbody>
       </table>
+
+      <h3><code>OBST</code> fields that now change</h3>
+      <ul>
+        <li><code>remaining_ms</code>: the round's remaining time, counting down to 0.</li>
+        <li><code>game_over</code>: <code>true</code> from the step on which the round reaches zero.</li>
+        <li>Welder and verifier <code>progress</code>: the fraction of the work done, from 0.0 to 1.0, that is <code>1 - remaining / total</code>; 0.0 while the facility has no work (no board, or no pending material for a welder). A welder that pauses because nobody is soldering keeps showing its progress. It is a fraction, not a number of milliseconds.</li>
+        <li><code>tick_id</code>: increases by one for every 50 ms game step.</li>
+      </ul>
+      <p>The provided <code>display.py</code> already draws the timer, the progress bars, and the game-over screen from these fields.</p>
+
+      <h3>In your report</h3>
+      <p>
+        Draw a flowchart of your Mission 2 server and explain how you implemented it. Cover the timer you
+        chose, how the server waits for both the timer and <code>OBIN</code> packets, how it counts the
+        steps that are due, and what it does in each step for the players, the round, the welders, and
+        the verifiers.
+      </p>
 
     </section>
 
     <section class="panel">
       <h2>3. Build and run</h2>
-      <p>After you finish both missions, use three terminals: one for the display, one for the server, and one on each Raspberry Pi controller.</p>
-      <p>On the Ubuntu PC, build the server and start the display:</p>
+      <p>On the Ubuntu PC or VM, build the server and start the display:</p>
       <pre><code>cd Lab4
 make server
 
 # Terminal 1: display
-python3 ../Lab2/display.py --host 0.0.0.0 --port 17667</code></pre>
-      <p>In a second Ubuntu terminal, start the game server. Use the number of players you have connected:</p>
+python3 display.py --host 0.0.0.0 --port 17667</code></pre>
+      <p>In a second Ubuntu terminal, start the server with the number of players in this game:</p>
       <pre><code>cd Lab4
 ./server --players 2 --input-port 17666 \
     --display-host 127.0.0.1 --display-port 17667</code></pre>
-      <p>On each Raspberry Pi, load the Lab 4 driver once, then start one reader with a different player number:</p>
+      <p>On each Raspberry Pi, load the Lab 4 driver once, then start one reader with its own player number:</p>
       <pre><code>cd ~/Lab4
-sudo insmod overbug_buttons.ko debounce_ms=20
+sudo insmod overbug_buttons.ko idle_ms=5000
 ./reader --server &lt;PC_IP&gt; --player 1
 
-# On the second Raspberry Pi:
+# On a second Raspberry Pi:
 ./reader --server &lt;PC_IP&gt; --player 2</code></pre>
-      <p>For three or four controllers, start more readers with player numbers 3 and 4, and use the same number after <code>--players</code> when starting the server.</p>
+      <p>
+        If you have fewer Raspberry Pi controllers than players, control the remaining players from a third
+        Ubuntu terminal. Leave out the player numbers used by a Pi; the window must have keyboard focus.
+      </p>
+      <pre><code>cd Lab4
+python3 player.py --server 127.0.0.1 --players 2</code></pre>
+      <p>Use player numbers 1 to N with <code>--players N</code> on the server; packets for higher player numbers are ignored.</p>
     </section>
 
     <section class="panel">
-      <h2>4. Questions and reflection</h2>
+      <h2>4. QA</h2>
       <p>Answer the following questions in your submission. Support your answers with observations from your implementation and testing.</p>
       <ol>
-        <li>POSIX provides three interval-timer classes: real-time, virtual-time, and profiling timers. Which class does your server use?</li>
-        <li>Compare a polling-based GPIO driver with an interrupt-driven GPIO driver. Which design is more appropriate for this controller, and why?</li>
-        <li>Compare a polling/sleep-loop server with an event-driven server that receives timer notifications. Which design is more appropriate for this game, and why?</li>
-        <li>Analyse the two timer intervals used in this lab: 20 ms for button debounce and 50 ms for the game update. Do you consider these intervals appropriate?</li>
+        <li>
+          Record a short video of actual gameplay with at least one Raspberry Pi controller. Show that every
+          timer in the game works correctly: the round counts down and ends, a welder makes progress only
+          while Solder is held, and a verifier finishes its check by itself. Also show, in a way you choose,
+          that your driver really switches between POLLING and ARMED.
+        </li>
+        <li>POSIX provides three interval-timer classes: real-time, virtual-time, and profiling timers. Which class does your server use, and why are the other two unsuitable? If your server uses another timer, such as <code>timer_create()</code> or <code>timerfd</code>, say which clock it uses and which of the three classes it roughly corresponds to.</li>
+        <li>
+          <p>
+            A column interrupt in Mission 1 cannot tell which key changed, and a second key in an
+            already-low column produces no edge, so the driver must still scan. Now suppose the keypad
+            is wired differently: R1 and C1 are tied to ground, each of R2&ndash;R4 and C2&ndash;C4 is a GPIO
+            input with a pull-up and its own interrupt, and keys <strong>2, 3, A, 4, 7, and *</strong> are
+            the six controls.
+          </p>
+          <ul>
+            <li>Explain why each of these six keys now has its own interrupt, and why no combination of them can ghost. Which unused keys must never be pressed, and why?</li>
+            <li>Design a driver for this wiring that uses only interrupts and a debounce timer, with no polling. Describe what the IRQ handler and the timer callback each do, and in which context each runs.</li>
+            <li>Compare this design with your Mission 1 design: the number of GPIOs, correct key combinations, debounce, latency, and what the reader and the server must do if a packet is sent only when the state changes.</li>
+          </ul>
+        </li>
+        <li>A reader crashes while its player is holding Right and Solder. What does your server do with that player and the welder, and how would you change the server to handle it?</li>
+        <li>
+          Compare the provided sleep-loop server, which updates the game whenever a packet arrives or about
+          16 ms pass, with your server that steps on timer notifications. Which design is more appropriate
+          for this game, and why? Then discuss whether your timer design is reasonable: what happens if you set the
+          timer to 0 ms (try both <code>it_value</code> and <code>it_interval</code>), and what changes with an interval of 16.7 ms or 100 ms instead of
+          50 ms? Support your comparison with observations, for example the <code>OBST</code> rate and the
+          CPU usage of both servers with no players, one player, and four players active.
+        </li>
+        <li>
+          The server may not receive every timer notification. When and why can this happen in your
+          implementation, and what goes wrong if it is not handled? How does your server cope with it, and
+          what side effects remain? 
+        </li>
         <li>What other insights do you gain from this lab?</li>
       </ol>
     </section>

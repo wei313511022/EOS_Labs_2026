@@ -196,15 +196,15 @@
 
         <a class="lab-card" href="lab4.html">
           <span class="lab-tag">Lab 4</span>
-          <h3>Interrupts, Timers, and Signals</h3>
-          <p>Deliver debounced button events with SIGIO and advance the round and facilities on timers.</p>
+          <h3>Interrupts, Signals, and Timed Facilities</h3>
+          <p>Let the keypad controller sleep on a GPIO interrupt when idle, and run the round and facilities on a 50 ms game clock.</p>
           <span class="card-link">Open lab <span aria-hidden="true">&rarr;</span></span>
         </a>
 
         <a class="lab-card" href="lab5.html">
           <span class="lab-tag">Lab 5</span>
-          <h3>Kernel Configuration and Performance Tuning</h3>
-          <p>Safely tune a Raspberry Pi kernel configuration and measure the effect on a repeatable Overbug workload.</p>
+          <h3>Kernel Configuration and Minimization</h3>
+          <p>Shrink the Raspberry Pi kernel as far as it goes while it still runs your Lab 4 controller.</p>
           <span class="card-link">Open lab <span aria-hidden="true">&rarr;</span></span>
         </a>
       </div>
@@ -272,14 +272,14 @@
 
         <article class="flow-step">
           <span class="flow-kicker">Lab 4</span>
-          <h3><a href="lab4.html">Interrupt-Driven Timing</a></h3>
-          <p>Replace input polling with GPIO IRQs and SIGIO, then use timers to manage the round, welders, and verifiers</p>
+          <h3><a href="lab4.html">Interrupts, Signals, and Timed Facilities</a></h3>
+          <p>Add an interrupt-driven idle mode to the polling controller, then use a timer to manage the round, welders, and verifiers.</p>
         </article>
 
         <article class="flow-step">
           <span class="flow-kicker">Lab 5</span>
-          <h3><a href="lab5.html">Kernel Configuration and Tuning</a></h3>
-          <p>Compare a safe kernel configuration change against the same repeatable game workload on the Raspberry Pi.</p>
+          <h3><a href="lab5.html">Kernel Configuration and Minimization</a></h3>
+          <p>Find the smallest kernel that still boots Raspberry Pi OS and runs the Lab 4 driver.</p>
         </article>
 
       </div>
@@ -300,7 +300,7 @@
           <div class="lab3-server-jobs">
             <article>
               <strong><code>driver.c</code></strong>
-              <span>Debounce and expose changed <code>OBTN XX</code> device states.</span>
+              <span>Scan the keypad and expose its <code>OBTN XX</code> state; wait for a GPIO interrupt while idle.</span>
             </article>
             <article>
               <strong><code>reader.c</code></strong>

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Lab 5 for RTES913: EOS — safely configure, build, benchmark, and restore a Raspberry Pi kernel.">
-  <title>Lab 5 - Kernel Configuration and Performance Tuning</title>
+  <meta name="description" content="Lab 5 for RTES913: EOS — shrink a Raspberry Pi kernel as far as it goes while it still runs the Overbug controller.">
+  <title>Lab 5 - Kernel Configuration and Minimization</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -26,8 +26,8 @@
   <main class="page">
     <section class="hero lab-hero">
       <p class="eyebrow">RTES913 - EOS - Raspberry Pi 3 or 4</p>
-      <h1>Lab 5: Kernel Configuration and Performance Tuning</h1>
-      <p class="subtitle">Make one safe, explainable kernel configuration change, then justify and use a public Raspberry Pi benchmark to measure its effect.</p>
+      <h1>Lab 5: Kernel Configuration and Minimization</h1>
+      <p class="subtitle">Shrink the Raspberry Pi kernel as far as you can while it still boots and runs your Lab 4 controller, then explain what you removed.</p>
     </section>
 
     <section class="panel">
@@ -36,30 +36,63 @@
         <strong>Keep a working boot path.</strong> This lab builds a new kernel image, not a replacement for the Raspberry Pi OS image. Back up the boot configuration before selecting your Lab 5 image.
       </div>
       <div class="callout info">
-        <strong>Measure both runs on the same board.</strong> A Raspberry Pi 3
-        and a Raspberry Pi 4 produce very different numbers, so a baseline taken
-        on one board and a modified-kernel run taken on the other proves
-        nothing. Take both runs on the same board, and record the model, both
-        <code>uname -r</code> strings, the benchmark and its version, and the
-        power and cooling conditions alongside your results.
+        <strong>Use a wired connection.</strong> Connect the Raspberry Pi with an
+        Ethernet cable for this lab, so that no Wi-Fi support is needed. Record your
+        board model (Raspberry Pi 3 or 4) and your <code>uname -r</code>: the two
+        boards need different drivers, so their smallest kernels differ.
       </div>
       <p>Before starting, make sure you have:</p>
       <ul>
-        <li>completed Labs 1 through 4, including a working Lab 4 server that can run on the Raspberry Pi;</li>
+        <li>completed Labs 1 through 4, including a working Lab 4 controller and server;</li>
         <li>a dedicated clean <code>rpi-6.1.y</code> 64-bit kernel tree for your board (Raspberry Pi 3 or 4) and the arm64 cross-compilation toolchain;</li>
-        <li>a known-good Raspberry Pi OS boot image, SSH access, and an SD-card recovery path; and</li>
+        <li>a known-good Raspberry Pi OS boot image, SSH access, and an SD-card recovery path.</li>
       </ul>
-      <p>By the end of this lab, you will be able to trace a kernel configuration from a default configuration to a booted image, compare two controlled benchmark runs, and explain both the benefit and the cost of your change.</p>
+      <p>By the end of this lab, you will be able to trace a kernel configuration from a default configuration to a booted image, find which kernel features your system really needs, and explain the cost of removing the rest.</p>
     </section>
 
     <section class="panel">
       <h2>QA</h2>
-      <p>Answer all four questions in your submission. These are open questions; support each answer with the relevant implementation, configuration, benchmark, or demonstration evidence.</p>
+      <p>Answer all four questions in your submission. These are open questions; support each answer with the relevant implementation, configuration, measurement, or demonstration evidence.</p>
       <ol>
-        <li>Based on Labs 1 to 4, how would you modify <code>.config</code> and make the game performance better? Research and install a public benchmark on your Raspberry Pi. You must decide which benchmark is appropriate, explain why its metrics evaluate your proposed change, and use repeatable baseline and modified-kernel results to prove your modification.</li>
+        <li>
+          <p>
+            Using a wired Ethernet connection, make your kernel as small as you can. Start from
+            <code>bcm2711_defconfig</code> in a clean <code>rpi-6.1.y</code> tree and remove everything your
+            system does not need. Your kernel must still:
+          </p>
+          <ul>
+            <li>boot your Raspberry Pi OS to an SSH login over Ethernet, without changes to its root file system;</li>
+            <li>load your Lab 4 driver with <code>insmod</code>; and</li>
+            <li>play the game with the Lab 4 server on the Ubuntu machine: every single key and every pair of keys works, and the driver still switches between POLLING and ARMED.</li>
+          </ul>
+          <p>
+            In your report, list what you kept and why your system needs it, and give how many MB your kernel
+            is, next to the same number for the <code>bcm2711_defconfig</code> baseline. Count the size of
+            <code>arch/arm64/boot/Image</code> plus the total size of <strong>all</strong> module files installed under
+            <code>/lib/modules/$(uname -r)</code>, whether or not they are ever loaded: moving a driver from
+            built-in to a module does not make your kernel smaller.
+          </p>
+          
+          <p>Submit your final <code>.config</code> as well.</p>
+        </li>
         <li>Based on Lab 1 to Lab 4, which part of the project design is weak? Help us to fix it.</li>
         <li>Use your creativity to extend a new mechanism or function in this game. The extension must be related to what you learned from the courses.</li>
-        <li>Do you have any advice to help us make the labs better?</li>
+        <li>
+          <p>Fill in this table for every lab. Rate difficulty from 1 (very easy) to 5 (very hard), and learning value from 1 (not helpful) to 5 (very helpful).</p>
+          <table>
+            <thead>
+              <tr><th>Lab</th><th>Time spent (hours)</th><th>Overall difficulty (1&ndash;5)</th><th>Help to your learning (1&ndash;5)</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Lab 1</td><td></td><td></td><td></td></tr>
+                <tr><td>Lab 2</td><td></td><td></td><td></td></tr>
+                <tr><td>Lab 3</td><td></td><td></td><td></td></tr>
+                <tr><td>Lab 4</td><td></td><td></td><td></td></tr>
+                <tr><td>Lab 5</td><td></td><td></td><td></td></tr>
+            </tbody>
+          </table>
+          <p>Then tell us any advice that would help us make the labs better.</p>
+        </li>
       </ol>
     </section>
   </main>

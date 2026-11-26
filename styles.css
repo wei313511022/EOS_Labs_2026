@@ -1587,3 +1587,43 @@ button:focus-visible {
     width: 100%;
   }
 }
+
+.lab4-flow-svg {
+  min-width: 760px;
+}
+
+.lab4-flow-phase rect {
+  stroke-width: 3;
+}
+
+.lab4-flow-lane {
+  text-anchor: start;
+}
+
+.lab4-flow-arrow {
+  stroke-width: 3;
+  marker-end: url(#lab4-flow-arrowhead);
+}
+
+.lab4-full-figure img {
+  max-height: none;
+}
+
+.lab4-step-arrow {
+  stroke-width: 3;
+  marker-end: url(#lab4-step-arrowhead);
+}
+
+.lab4-missed rect,
+.lab4-missed-arrow {
+  stroke-dasharray: 6 5;
+}
+
+.lab4-step-note {
+  text-anchor: middle;
+}
+
+.lab4-step-divider {
+  stroke: var(--line);
+  stroke-width: 2;
+}

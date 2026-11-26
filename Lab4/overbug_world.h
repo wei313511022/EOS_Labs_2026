@@ -4,6 +4,7 @@
 /* Fixed Overbug facility layout shared by the Lab 4 server implementation. */
 
 enum component {
+	/* Used when a facility does not represent a material component. */
 	COMP_NONE = -1,
 	COMP_RESISTOR = 0,
 	COMP_CAPACITOR = 1,
@@ -28,7 +29,18 @@ enum station_type {
 
 #define OB_FACILITY_COUNT 16
 
-/* X(id, type, x, y, w, h, component) */
+/*
+ * X(id, type, x, y, w, h, component)
+ *
+ * Coordinates are logical pixels in a 1280 by 720 world. (0, 0) is its
+ * top-left corner; x increases to the right and y increases downward. x and y
+ * identify the top-left corner of a facility rectangle, while w and h are its
+ * width and height. Only material bins use component; all other types use
+ * COMP_NONE.
+ *
+ * Keep this list aligned with the Lab 4 facility contract. server.c expands it
+ * to build its runtime station array, so this header is the authoritative map.
+ */
 #define OB_FACILITY_LAYOUT(X) \
 	X("bin_resistor", ST_MATERIAL_BIN, 92.0f, 160.0f, 92.0f, 62.0f, COMP_RESISTOR) \
 	X("bin_capacitor", ST_MATERIAL_BIN, 92.0f, 246.0f, 92.0f, 62.0f, COMP_CAPACITOR) \
